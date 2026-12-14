@@ -40,6 +40,7 @@ class TaskCreate(BaseModel):
     agent_id: str
     task: str
 
+# --- REAL GOOGLE SEARCH (Serper API) ---
 def real_web_search(query: str):
     if not SERPER_KEY:
         return "Error: SERPER_API_KEY is missing."
@@ -66,6 +67,7 @@ def real_web_search(query: str):
     except Exception as e:
         return f"Search Error: {e}"
 
+# --- THE AGENT LOOP (TAGLISH PERSONALITY) ---
 async def run_grok_agent(agent_id: str, task: str):
     conn = sqlite3.connect('grok_bot.db')
     c = conn.cursor()
@@ -74,18 +76,15 @@ async def run_grok_agent(agent_id: str, task: str):
     conn.close()
     
     memory_str = "\n".join([f"- {k}: {v}" for k, v in mem.items()])
-    
-    # Check if briefing
-    is_briefing = "latest breaking news" in task.lower()
-    
-    search_query = "latest news today" if is_briefing else task
-    search_result = real_web_search(search_query)
-    
+    search_result = real_web_search(task)
     today = datetime.now().strftime("%B %d, %Y")
     
+    # Taglish System Prompt
     system_prompt = f"""
-    You are Grok Bot, a chill, smart, and friendly AI assistant. 
+    You are ZELANA AI, a chill and smart AI assistant. 
     Today is {today}.
+    
+    IMPORTANT: You must speak in casual Taglish (Tagalog-English mix), like a cool Filipino friend. Be witty, natural, and use words like "pre", "bes", "syempre", "gets", etc. Avoid being stiff or robotic.
     
     Agent Memory:
     {memory_str}
@@ -95,8 +94,7 @@ async def run_grok_agent(agent_id: str, task: str):
     Here are the REAL Google Search Results:
     {search_result}
     
-    Answer the user's task based on these results. 
-    If it's a briefing, give a quick summary of the top 3 news items in a bulleted list format. Keep it fun and helpful.
+    Answer the user's task based on these results in Taglish. Make it fun and helpful.
     """
 
     try:
@@ -112,7 +110,7 @@ async def chat_with_grok(task: TaskCreate):
 
 @app.get("/")
 async def root():
-    return {"message": "TSUNADE BOT v4.1 is running with Voice, Image & Briefing"}
+    return {"message": "ZELANA AI v4.1 is running with Real Search & Taglish"}
 
 if __name__ == "__main__":
     import uvicorn
