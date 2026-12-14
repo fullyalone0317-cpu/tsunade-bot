@@ -63,24 +63,7 @@ def real_web_search(query: str):
     except Exception as e:
         return f"Search Error: {e}"
 
-# --- CRYPTO PRICE TRACKER (CoinGecko API - Free) ---
-def get_crypto_price(coin: str):
-    try:
-        url = f"https://api.coingecko.com/api/v3/simple/price?ids={coin.lower()}&vs_currencies=usd,php&include_24hr_change=true"
-        response = requests.get(url, timeout=10)
-        data = response.json()
-        
-        if coin.lower() in data:
-            info = data[coin.lower()]
-            usd = info.get('usd', 'N/A')
-            php = info.get('php', 'N/A')
-            change = info.get('usd_24h_change', 0)
-            return f"🪙 **{coin.capitalize()}**:\n💰 USD: ${usd}\n🇵🇭 PHP: ₱{php}\n📈 24h Change: {change:.2f}%"
-        return f"❌ Hindi nahanap ang coin na '{coin}'. Subukan ang 'bitcoin', 'ethereum', 'solana', etc."
-    except Exception as e:
-        return f"Crypto Error: {e}"
-
-# --- WEBSITE READER ---
+# --- WEBSITE READER (BeautifulSoup) ---
 def read_website(url: str):
     try:
         headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
@@ -92,7 +75,7 @@ def read_website(url: str):
             script.decompose()
         
         text = soup.get_text(separator=' ', strip=True)
-        return text[:3000]  # Limit context
+        return text[:3000]  # Limit context para hindi mag-crash
     except Exception as e:
         return f"Read Error: {e}"
 
@@ -107,16 +90,12 @@ async def run_grok_agent(agent_id: str, task: str):
     memory_str = "\n".join([f"- {k}: {v}" for k, v in mem.items()])
     today = datetime.now().strftime("%B %d, %Y")
     
-    # Determine tool to use
+    # Determine tool
     task_lower = task.lower()
     tool_result = ""
     tool_used = ""
     
-    if task_lower.startswith("/price "):
-        coin = task[7:].strip()
-        tool_result = get_crypto_price(coin)
-        tool_used = "CRYPTO PRICE"
-    elif task_lower.startswith("/read "):
+    if task_lower.startswith("/read "):
         url = task[6:].strip()
         tool_result = read_website(url)
         tool_used = "WEBSITE READER"
@@ -128,7 +107,7 @@ async def run_grok_agent(agent_id: str, task: str):
     You are ZELANA AI, a chill and smart AI assistant. 
     Today is {today}.
     
-    IMPORTANT: You must speak in casual Taglish (Tagalog-English mix), like a cool Filipino friend. Be witty, natural, and use words like "pre", "bes", "syempre", "gets", etc.
+    IMPORTANT: You must speak in casual Taglish (Tagalog-English mix), like a cool Filipino friend.
     
     Agent Memory:
     {memory_str}
@@ -137,7 +116,7 @@ async def run_grok_agent(agent_id: str, task: str):
     Tool Used: {tool_used}
     Tool Result: {tool_result}
     
-    Answer the user's task based on this tool result in Taglish. Be fun and helpful.
+    Answer the user's task based on this tool result in Taglish.
     """
 
     try:
@@ -153,7 +132,7 @@ async def chat_with_grok(task: TaskCreate):
 
 @app.get("/")
 async def root():
-    return {"message": "ZELANA AI v5.0 is running with Crypto & Web Reader"}
+    return {"message": "ZELANA AI v5.0 is running with Website Reader"}
 
 if __name__ == "__main__":
     import uvicorn
