@@ -9,9 +9,10 @@ from dotenv import load_dotenv
 import sqlite3
 import requests
 import json
+from datetime import datetime
 
 load_dotenv()
-app = FastAPI(title="TSUNADE BOT: Beast Mode", version="4.0.0")
+app = FastAPI(title="TSUNADE BOT: Beast Mode", version="4.1.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -20,7 +21,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# --- CONFIG ---
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
 SERPER_KEY = os.getenv("SERPER_API_KEY")
 
@@ -40,7 +40,6 @@ class TaskCreate(BaseModel):
     agent_id: str
     task: str
 
-# --- REAL GOOGLE SEARCH (Serper API) ---
 def real_web_search(query: str):
     if not SERPER_KEY:
         return "Error: SERPER_API_KEY is missing."
@@ -67,7 +66,6 @@ def real_web_search(query: str):
     except Exception as e:
         return f"Search Error: {e}"
 
-# --- THE AGENT LOOP (Real Search + Chill Personality) ---
 async def run_grok_agent(agent_id: str, task: str):
     conn = sqlite3.connect('grok_bot.db')
     c = conn.cursor()
@@ -77,11 +75,17 @@ async def run_grok_agent(agent_id: str, task: str):
     
     memory_str = "\n".join([f"- {k}: {v}" for k, v in mem.items()])
     
-    search_result = real_web_search(task)
+    # Check if briefing
+    is_briefing = "latest breaking news" in task.lower()
+    
+    search_query = "latest news today" if is_briefing else task
+    search_result = real_web_search(search_query)
+    
+    today = datetime.now().strftime("%B %d, %Y")
     
     system_prompt = f"""
     You are Grok Bot, a chill, smart, and friendly AI assistant. 
-    You speak like a cool friend, using casual Taglish or English. 
+    Today is {today}.
     
     Agent Memory:
     {memory_str}
@@ -91,7 +95,8 @@ async def run_grok_agent(agent_id: str, task: str):
     Here are the REAL Google Search Results:
     {search_result}
     
-    Answer the user's task based on these results. Be natural, fun, and helpful.
+    Answer the user's task based on these results. 
+    If it's a briefing, give a quick summary of the top 3 news items in a bulleted list format. Keep it fun and helpful.
     """
 
     try:
@@ -107,7 +112,7 @@ async def chat_with_grok(task: TaskCreate):
 
 @app.get("/")
 async def root():
-    return {"message": "TSUNADE BOT v4.0 is running with Real Search"}
+    return {"message": "TSUNADE BOT v4.1 is running with Voice, Image & Briefing"}
 
 if __name__ == "__main__":
     import uvicorn
