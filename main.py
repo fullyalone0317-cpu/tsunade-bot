@@ -21,12 +21,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# --- CONFIG ---
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
 if GEMINI_KEY:
     genai.configure(api_key=GEMINI_KEY)
-    
-# Pinalitan natin ng gemini-3.1-flash-lite para gumana
 model = genai.GenerativeModel('gemini-3.1-flash-lite')
 
 def init_db():
@@ -41,25 +38,18 @@ class TaskCreate(BaseModel):
     agent_id: str
     task: str
 
-# --- TOOLS ---
-async def browser_action(url: str, action: str = "extract"):
-    async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True, args=['--no-sandbox'])
-        page = await browser.new_page()
-        try:
-            await page.goto(url, timeout=20000)
-            if action == "screenshot":
-                path = f"/tmp/shot_{uuid.uuid4()}.png"
-                await page.screenshot(path=path, full_page=True)
-                await browser.close()
-                return f"Screenshot saved at {path}."
-            else:
-                text = await page.evaluate("document.body.innerText")
-                await browser.close()
-                return text[:2500] 
-        except Exception as e:
-            await browser.close()
-            return f"Browser Error: {str(e)}"
+# --- FAST SEARCH API (Walang browser, mabilis) ---
+def fast_web_search(query: str):
+    try:
+        # DuckDuckGo Instant Answer API (Libre at mabilis)
+        res = requests.get(f"https://api.duckduckgo.com/?q={query}&format=json", timeout=10)
+        data = res.json()
+        abstract = data.get("AbstractText", "")
+        if abstract:
+            return abstract
+        return "No direct answer found in DuckDuckGo API."
+    except Exception as e:
+        return f"Search Error: {e}"
 
 def system_execute(command: str):
     try:
@@ -68,17 +58,7 @@ def system_execute(command: str):
     except Exception as e:
         return str(e)
 
-def fast_web_search(query: str):
-    try:
-        res = requests.get(f"https://api.duckduckgo.com/?q={query}&format=json")
-        data = res.json()
-        abstract = data.get("AbstractText", "")
-        if abstract: return abstract
-        return "No direct answer found. Try using the BROWSE tool."
-    except Exception as e:
-        return f"Search Error: {e}"
-
-# --- THE AGENT LOOP ---
+# --- THE AGENT LOOP (Walang Browser Automation) ---
 async def run_grok_agent(agent_id: str, task: str):
     conn = sqlite3.connect('grok_bot.db')
     c = conn.cursor()
@@ -89,58 +69,31 @@ async def run_grok_agent(agent_id: str, task: str):
     memory_str = "\n".join([f"- {k}: {v}" for k, v in mem.items()])
     
     system_prompt = f"""
-    You are Grok Bot v3.0, an autonomous AI with Cloud Tools.
+    You are Grok Bot, an AI agent.
     Memory: {memory_str}
     Task: {task}
     
-    You have 4 tools:
-    1. [BROWSE(url)] - Opens a website and extracts text.
-    2. [SCREENSHOT(url)] - Takes a picture of a website.
-    3. [EXECUTE(command)] - Runs a Linux command (e.g., "ls -la").
-    4. [SEARCH(query)] - Fast web search.
-
-    If you need a tool, reply EXACTLY with:
-    THOUGHT: [Your reasoning]
-    TOOL: [Tool Name]
-    ARGUMENT: [URL, command, or query]
-
-    If you have the final answer, reply EXACTLY with:
-    THOUGHT: I have the answer.
-    FINAL_ANSWER: [Your answer]
+    Use the search results below to answer the task.
     """
-
+    
+    # Direct API Search (Fast)
+    search_result = fast_web_search(task)
+    
+    final_prompt = f"""
+    Task: {task}
+    
+    Search Result:
+    {search_result}
+    
+    Provide the FINAL_ANSWER based on this content.
+    """
+    
     try:
-        response = model.generate_content(system_prompt)
-        text = response.text
-        
-        if "TOOL:" in text and "ARGUMENT:" in text:
-            tool_name = text.split("TOOL:")[1].split("ARGUMENT:")[0].strip()
-            argument = text.split("ARGUMENT:")[1].strip()
-            
-            tool_result = ""
-            if tool_name == "[BROWSE]" or tool_name == "BROWSE":
-                tool_result = await browser_action(argument, "extract")
-            elif tool_name == "[SCREENSHOT]" or tool_name == "SCREENSHOT":
-                tool_result = await browser_action(argument, "screenshot")
-            elif tool_name == "[EXECUTE]" or tool_name == "EXECUTE":
-                tool_result = system_execute(argument)
-            elif tool_name == "[SEARCH]" or tool_name == "SEARCH":
-                tool_result = fast_web_search(argument)
-            else:
-                return "Error: Tool not recognized."
-            
-            final_prompt = f"Task: {task}\nTool Used: {tool_name}\nResult:\n{tool_result}\n\nNow provide the FINAL_ANSWER based on this."
-            final_response = model.generate_content(final_prompt)
-            return final_response.text.split("FINAL_ANSWER:")[-1].strip() if "FINAL_ANSWER:" in final_response.text else final_response.text
-
-        elif "FINAL_ANSWER:" in text:
-            return text.split("FINAL_ANSWER:")[-1].strip()
-        
-        return text
+        final_response = model.generate_content(final_prompt)
+        return final_response.text.strip()
     except Exception as e:
-        return f"Agent Core Error: {str(e)}"
+        return f"Agent Core Error: {e}"
 
-# --- ENDPOINTS ---
 @app.post("/api/chat")
 async def chat_with_grok(task: TaskCreate):
     result = await run_grok_agent(task.agent_id, task.task)
