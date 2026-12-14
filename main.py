@@ -1,5 +1,6 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 import uuid
 import asyncio
@@ -11,9 +12,10 @@ import requests
 import json
 from datetime import datetime
 from bs4 import BeautifulSoup
+from playwright.async_api import async_playwright
 
 load_dotenv()
-app = FastAPI(title="ZELANA AI Backend", version="5.0.0")
+app = FastAPI(title="ZELANA AI Backend", version="6.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -63,23 +65,40 @@ def real_web_search(query: str):
     except Exception as e:
         return f"Search Error: {e}"
 
-# --- WEBSITE READER (BeautifulSoup) ---
+# --- WEBSITE READER ---
 def read_website(url: str):
     try:
-        headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
+        headers = {'User-Agent': 'Mozilla/5.0'}
         response = requests.get(url, headers=headers, timeout=15)
         soup = BeautifulSoup(response.text, 'html.parser')
-        
-        # Remove scripts and styles
         for script in soup(["script", "style"]):
             script.decompose()
-        
         text = soup.get_text(separator=' ', strip=True)
-        return text[:3000]  # Limit context para hindi mag-crash
+        return text[:3000]
     except Exception as e:
         return f"Read Error: {e}"
 
-# --- THE AGENT LOOP (TAGLISH + TOOLS) ---
+# --- WEBSITE SCREENSHOT (Playwright) ---
+async def take_screenshot(url: str):
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True, args=['--no-sandbox'])
+            page = await browser.new_page(viewport={'width': 1280, 'height': 800})
+            await page.goto(url, timeout=20000, wait_until='networkidle')
+            filename = f"screenshot_{uuid.uuid4().hex[:8]}.png"
+            await page.screenshot(path=filename, full_page=False)
+            await browser.close()
+            return filename
+    except Exception as e:
+        return f"Error: {e}"
+
+@app.get("/screenshots/{filename}")
+async def get_screenshot(filename: str):
+    if os.path.exists(filename):
+        return FileResponse(filename)
+    raise HTTPException(status_code=404, detail="Screenshot not found")
+
+# --- THE AGENT LOOP ---
 async def run_grok_agent(agent_id: str, task: str):
     conn = sqlite3.connect('grok_bot.db')
     c = conn.cursor()
@@ -90,7 +109,6 @@ async def run_grok_agent(agent_id: str, task: str):
     memory_str = "\n".join([f"- {k}: {v}" for k, v in mem.items()])
     today = datetime.now().strftime("%B %d, %Y")
     
-    # Determine tool
     task_lower = task.lower()
     tool_result = ""
     tool_used = ""
@@ -107,7 +125,7 @@ async def run_grok_agent(agent_id: str, task: str):
     You are ZELANA AI, a chill and smart AI assistant. 
     Today is {today}.
     
-    IMPORTANT: You must speak in casual Taglish (Tagalog-English mix), like a cool Filipino friend.
+    IMPORTANT: Speak in casual Taglish (Tagalog-English mix), like a cool Filipino friend.
     
     Agent Memory:
     {memory_str}
@@ -130,9 +148,19 @@ async def chat_with_grok(task: TaskCreate):
     result = await run_grok_agent(task.agent_id, task.task)
     return {"result": result}
 
+@app.post("/api/screenshot")
+async def screenshot_endpoint(task: TaskCreate):
+    url = task.task.strip()
+    if not url.startswith("http"):
+        url = "https://" + url
+    result = await take_screenshot(url)
+    if result.startswith("Error"):
+        return {"error": result}
+    return {"filename": result, "url": f"/screenshots/{result}"}
+
 @app.get("/")
 async def root():
-    return {"message": "ZELANA AI v5.0 is running with Website Reader"}
+    return {"message": "ZELANA AI v6.0 is running with Screenshot Tool"}
 
 if __name__ == "__main__":
     import uvicorn
