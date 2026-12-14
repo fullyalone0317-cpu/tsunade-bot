@@ -1,6 +1,5 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
 from pydantic import BaseModel
 import uuid
 import asyncio
@@ -12,10 +11,9 @@ import requests
 import json
 from datetime import datetime
 from bs4 import BeautifulSoup
-from playwright.async_api import async_playwright
 
 load_dotenv()
-app = FastAPI(title="ZELANA AI Backend", version="6.0.0")
+app = FastAPI(title="ZELANA AI Backend", version="7.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -65,6 +63,23 @@ def real_web_search(query: str):
     except Exception as e:
         return f"Search Error: {e}"
 
+# --- CRYPTO PRICE TRACKER ---
+def get_crypto_price(coin: str):
+    try:
+        url = f"https://api.coingecko.com/api/v3/simple/price?ids={coin.lower()}&vs_currencies=usd,php&include_24hr_change=true"
+        response = requests.get(url, timeout=10)
+        data = response.json()
+        
+        if coin.lower() in data:
+            info = data[coin.lower()]
+            usd = info.get('usd', 'N/A')
+            php = info.get('php', 'N/A')
+            change = info.get('usd_24h_change', 0)
+            return f"🪙 {coin.capitalize()}:\nUSD: ${usd}\nPHP: ₱{php}\n24h Change: {change:.2f}%"
+        return f"Hindi nahanap ang coin na '{coin}'. Subukan ang 'bitcoin', 'ethereum', 'solana'."
+    except Exception as e:
+        return f"Crypto Error: {e}"
+
 # --- WEBSITE READER ---
 def read_website(url: str):
     try:
@@ -78,25 +93,20 @@ def read_website(url: str):
     except Exception as e:
         return f"Read Error: {e}"
 
-# --- WEBSITE SCREENSHOT (Playwright) ---
-async def take_screenshot(url: str):
+# --- WEBSITE SCREENSHOT (via Microlink API) ---
+def take_screenshot(url: str):
     try:
-        async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=True, args=['--no-sandbox'])
-            page = await browser.new_page(viewport={'width': 1280, 'height': 800})
-            await page.goto(url, timeout=20000, wait_until='networkidle')
-            filename = f"screenshot_{uuid.uuid4().hex[:8]}.png"
-            await page.screenshot(path=filename, full_page=False)
-            await browser.close()
-            return filename
+        api_url = f"https://api.microlink.io/?url={url}&screenshot=true&meta=false"
+        response = requests.get(api_url, timeout=20)
+        data = response.json()
+        
+        if data.get("status") == "success":
+            screenshot_url = data["data"]["screenshot"]["url"]
+            return {"success": True, "url": screenshot_url}
+        else:
+            return {"success": False, "error": "Hindi makakuha ng screenshot."}
     except Exception as e:
-        return f"Error: {e}"
-
-@app.get("/screenshots/{filename}")
-async def get_screenshot(filename: str):
-    if os.path.exists(filename):
-        return FileResponse(filename)
-    raise HTTPException(status_code=404, detail="Screenshot not found")
+        return {"success": False, "error": str(e)}
 
 # --- THE AGENT LOOP ---
 async def run_grok_agent(agent_id: str, task: str):
@@ -113,7 +123,11 @@ async def run_grok_agent(agent_id: str, task: str):
     tool_result = ""
     tool_used = ""
     
-    if task_lower.startswith("/read "):
+    if task_lower.startswith("/price "):
+        coin = task[7:].strip()
+        tool_result = get_crypto_price(coin)
+        tool_used = "CRYPTO PRICE"
+    elif task_lower.startswith("/read "):
         url = task[6:].strip()
         tool_result = read_website(url)
         tool_used = "WEBSITE READER"
@@ -153,14 +167,14 @@ async def screenshot_endpoint(task: TaskCreate):
     url = task.task.strip()
     if not url.startswith("http"):
         url = "https://" + url
-    result = await take_screenshot(url)
-    if result.startswith("Error"):
-        return {"error": result}
-    return {"filename": result, "url": f"/screenshots/{result}"}
+    result = take_screenshot(url)
+    if not result["success"]:
+        return {"error": result["error"]}
+    return {"url": result["url"]}
 
 @app.get("/")
 async def root():
-    return {"message": "ZELANA AI v6.0 is running with Screenshot Tool"}
+    return {"message": "ZELANA AI v7.0 is running with Microlink Screenshot"}
 
 if __name__ == "__main__":
     import uvicorn
