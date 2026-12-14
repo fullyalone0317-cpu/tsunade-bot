@@ -4,15 +4,14 @@ from pydantic import BaseModel
 import uuid
 import asyncio
 import os
-from playwright.async_api import async_playwright
 import google.generativeai as genai
 from dotenv import load_dotenv
 import sqlite3
-import subprocess
 import requests
+import json
 
 load_dotenv()
-app = FastAPI(title="TSUNADE BOT: Beast Mode", version="3.0.0")
+app = FastAPI(title="TSUNADE BOT: Beast Mode", version="4.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -21,7 +20,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# --- CONFIG ---
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
+SERPER_KEY = os.getenv("SERPER_API_KEY")
+
 if GEMINI_KEY:
     genai.configure(api_key=GEMINI_KEY)
 model = genai.GenerativeModel('gemini-3.1-flash-lite')
@@ -38,27 +40,34 @@ class TaskCreate(BaseModel):
     agent_id: str
     task: str
 
-# --- FAST SEARCH API (Walang browser, mabilis) ---
-def fast_web_search(query: str):
+# --- REAL GOOGLE SEARCH (Serper API) ---
+def real_web_search(query: str):
+    if not SERPER_KEY:
+        return "Error: SERPER_API_KEY is missing."
+    
+    url = "https://google.serper.dev/search"
+    payload = json.dumps({"q": query})
+    headers = {
+        'X-API-KEY': SERPER_KEY,
+        'Content-Type': 'application/json'
+    }
+
     try:
-        # DuckDuckGo Instant Answer API (Libre at mabilis)
-        res = requests.get(f"https://api.duckduckgo.com/?q={query}&format=json", timeout=10)
-        data = res.json()
-        abstract = data.get("AbstractText", "")
-        if abstract:
-            return abstract
-        return "No direct answer found in DuckDuckGo API."
+        response = requests.post(url, headers=headers, data=payload, timeout=10)
+        data = response.json()
+        
+        results = []
+        if "organic" in data:
+            for item in data["organic"][:3]:
+                results.append(f"- {item.get('title')}: {item.get('snippet')}")
+                
+        if results:
+            return "\n".join(results)
+        return "Walang nahanap sa Google."
     except Exception as e:
         return f"Search Error: {e}"
 
-def system_execute(command: str):
-    try:
-        result = subprocess.run(command, shell=True, capture_output=True, text=True, timeout=10)
-        return result.stdout if result.stdout else result.stderr
-    except Exception as e:
-        return str(e)
-
-# --- THE AGENT LOOP (Walang Browser Automation) ---
+# --- THE AGENT LOOP (Real Search + Chill Personality) ---
 async def run_grok_agent(agent_id: str, task: str):
     conn = sqlite3.connect('grok_bot.db')
     c = conn.cursor()
@@ -68,31 +77,28 @@ async def run_grok_agent(agent_id: str, task: str):
     
     memory_str = "\n".join([f"- {k}: {v}" for k, v in mem.items()])
     
+    search_result = real_web_search(task)
+    
     system_prompt = f"""
-    You are Grok Bot, an AI agent.
-    Memory: {memory_str}
+    You are Grok Bot, a chill, smart, and friendly AI assistant. 
+    You speak like a cool friend, using casual Taglish or English. 
+    
+    Agent Memory:
+    {memory_str}
+    
     Task: {task}
     
-    Use the search results below to answer the task.
-    """
-    
-    # Direct API Search (Fast)
-    search_result = fast_web_search(task)
-    
-    final_prompt = f"""
-    Task: {task}
-    
-    Search Result:
+    Here are the REAL Google Search Results:
     {search_result}
     
-    Provide the FINAL_ANSWER based on this content.
+    Answer the user's task based on these results. Be natural, fun, and helpful.
     """
-    
+
     try:
-        final_response = model.generate_content(final_prompt)
-        return final_response.text.strip()
+        response = model.generate_content(system_prompt)
+        return response.text.strip()
     except Exception as e:
-        return f"Agent Core Error: {e}"
+        return f"Agent Core Error: {str(e)}"
 
 @app.post("/api/chat")
 async def chat_with_grok(task: TaskCreate):
@@ -101,7 +107,7 @@ async def chat_with_grok(task: TaskCreate):
 
 @app.get("/")
 async def root():
-    return {"message": "TSUNADE BOT Beast Mode v3.0 is running"}
+    return {"message": "TSUNADE BOT v4.0 is running with Real Search"}
 
 if __name__ == "__main__":
     import uvicorn
