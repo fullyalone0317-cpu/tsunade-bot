@@ -9,7 +9,7 @@ import google.generativeai as genai
 from dotenv import load_dotenv
 import sqlite3
 import subprocess
-import requests # Para sa DuckDuckGo
+import requests
 
 load_dotenv()
 app = FastAPI(title="TSUNADE BOT: Beast Mode", version="3.0.0")
@@ -25,7 +25,9 @@ app.add_middleware(
 GEMINI_KEY = os.getenv("GEMINI_API_KEY")
 if GEMINI_KEY:
     genai.configure(api_key=GEMINI_KEY)
-model = genai.GenerativeModel('gemini-1.5-flash')
+    
+# Pinalitan natin ng gemini-3.1-flash-lite para gumana
+model = genai.GenerativeModel('gemini-3.1-flash-lite')
 
 def init_db():
     conn = sqlite3.connect('grok_bot.db')
@@ -50,7 +52,7 @@ async def browser_action(url: str, action: str = "extract"):
                 path = f"/tmp/shot_{uuid.uuid4()}.png"
                 await page.screenshot(path=path, full_page=True)
                 await browser.close()
-                return f"Screenshot saved at {path}. (Note: Render free tier deletes files on restart)."
+                return f"Screenshot saved at {path}."
             else:
                 text = await page.evaluate("document.body.innerText")
                 await browser.close()
@@ -68,7 +70,6 @@ def system_execute(command: str):
 
 def fast_web_search(query: str):
     try:
-        # Libreng DuckDuckGo API
         res = requests.get(f"https://api.duckduckgo.com/?q={query}&format=json")
         data = res.json()
         abstract = data.get("AbstractText", "")
@@ -87,17 +88,16 @@ async def run_grok_agent(agent_id: str, task: str):
     
     memory_str = "\n".join([f"- {k}: {v}" for k, v in mem.items()])
     
-    # System Prompt with Multi-Tools
     system_prompt = f"""
     You are Grok Bot v3.0, an autonomous AI with Cloud Tools.
     Memory: {memory_str}
     Task: {task}
     
-    You have 3 tools:
+    You have 4 tools:
     1. [BROWSE(url)] - Opens a website and extracts text.
     2. [SCREENSHOT(url)] - Takes a picture of a website.
-    3. [EXECUTE(command)] - Runs a Linux command (e.g., "ls -la", "cat /etc/os-release").
-    4. [SEARCH(query)] - Fast web search (use this first if you just need info).
+    3. [EXECUTE(command)] - Runs a Linux command (e.g., "ls -la").
+    4. [SEARCH(query)] - Fast web search.
 
     If you need a tool, reply EXACTLY with:
     THOUGHT: [Your reasoning]
@@ -129,7 +129,6 @@ async def run_grok_agent(agent_id: str, task: str):
             else:
                 return "Error: Tool not recognized."
             
-            # Feed result back
             final_prompt = f"Task: {task}\nTool Used: {tool_name}\nResult:\n{tool_result}\n\nNow provide the FINAL_ANSWER based on this."
             final_response = model.generate_content(final_prompt)
             return final_response.text.split("FINAL_ANSWER:")[-1].strip() if "FINAL_ANSWER:" in final_response.text else final_response.text
