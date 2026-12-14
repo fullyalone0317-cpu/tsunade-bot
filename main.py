@@ -9,11 +9,12 @@ from dotenv import load_dotenv
 import sqlite3
 import requests
 import json
+import base64
 from datetime import datetime
 from bs4 import BeautifulSoup
 
 load_dotenv()
-app = FastAPI(title="ZELANA AI Backend", version="7.0.0")
+app = FastAPI(title="ZELANA AI Backend", version="8.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -40,6 +41,15 @@ init_db()
 class TaskCreate(BaseModel):
     agent_id: str
     task: str
+
+class MemorySave(BaseModel):
+    agent_id: str
+    key: str
+    value: str
+
+class ImageAnalyze(BaseModel):
+    agent_id: str
+    image_url: str
 
 # --- REAL GOOGLE SEARCH (Serper API) ---
 def real_web_search(query: str):
@@ -108,6 +118,35 @@ def take_screenshot(url: str):
     except Exception as e:
         return {"success": False, "error": str(e)}
 
+# --- IMAGE RECOGNITION (Vision) ---
+async def analyze_image(image_url: str, agent_id: str):
+    try:
+        # Download image
+        response = requests.get(image_url, timeout=15)
+        image_data = base64.b64encode(response.content).decode('utf-8')
+        
+        # Get agent memory
+        conn = sqlite3.connect('grok_bot.db')
+        c = conn.cursor()
+        c.execute("SELECT key, value FROM memory WHERE agent_id=?", (agent_id,))
+        mem = dict(c.fetchall())
+        conn.close()
+        memory_str = "\n".join([f"- {k}: {v}" for k, v in mem.items()])
+        
+        prompt = f"""
+        You are ZELANA AI, a chill Filipino AI assistant. Speak in casual Taglish.
+        Analyze this image and explain what you see in Taglish like a friend.
+        Memory: {memory_str}
+        """
+        
+        result = model.generate_content([
+            prompt,
+            {"mime_type": "image/jpeg", "data": image_data}
+        ])
+        return result.text.strip()
+    except Exception as e:
+        return f"Vision Error: {e}"
+
 # --- THE AGENT LOOP ---
 async def run_grok_agent(agent_id: str, task: str):
     conn = sqlite3.connect('grok_bot.db')
@@ -172,9 +211,32 @@ async def screenshot_endpoint(task: TaskCreate):
         return {"error": result["error"]}
     return {"url": result["url"]}
 
+@app.post("/api/vision")
+async def vision_endpoint(task: ImageAnalyze):
+    result = await analyze_image(task.image_url, task.agent_id)
+    return {"result": result}
+
+@app.post("/api/memory/save")
+async def save_memory(mem: MemorySave):
+    conn = sqlite3.connect('grok_bot.db')
+    c = conn.cursor()
+    c.execute("INSERT OR REPLACE INTO memory (agent_id, key, value) VALUES (?, ?, ?)", (mem.agent_id, mem.key, mem.value))
+    conn.commit()
+    conn.close()
+    return {"status": "saved"}
+
+@app.get("/api/memory/{agent_id}")
+async def get_memory(agent_id: str):
+    conn = sqlite3.connect('grok_bot.db')
+    c = conn.cursor()
+    c.execute("SELECT key, value FROM memory WHERE agent_id=?", (agent_id,))
+    mem = dict(c.fetchall())
+    conn.close()
+    return {"memory": mem}
+
 @app.get("/")
 async def root():
-    return {"message": "ZELANA AI v7.0 is running with Microlink Screenshot"}
+    return {"message": "ZELANA AI v8.0 is running with Vision & Cloud Memory"}
 
 if __name__ == "__main__":
     import uvicorn
